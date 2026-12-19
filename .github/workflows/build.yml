@@ -1,0 +1,455 @@
+name: Mohamed Touch APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Create Mohamed Touch
+        run: |
+          mkdir -p app/src/main/java/com/mohamed/touch
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = 'MohamedTouch'
+          include ':app'
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx3072m
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.7.3'
+          }
+
+          android {
+              namespace 'com.mohamed.touch'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId 'com.mohamed.touch'
+                  minSdk 29
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.media3:media3-transformer:1.5.1'
+              implementation 'androidx.media3:media3-common:1.5.1'
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application
+              android:label="محمد تاتش"
+              android:allowBackup="false"
+              android:theme="@android:style/Theme.Material.NoActionBar">
+              <activity
+                android:name=".MainActivity"
+                android:screenOrientation="portrait"
+                android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/mohamed/touch/MainActivity.java <<'EOF'
+          package com.mohamed.touch;
+
+          import android.app.*;
+          import android.os.*;
+          import android.net.*;
+          import android.view.*;
+          import android.widget.*;
+          import android.graphics.*;
+          import android.graphics.drawable.*;
+          import android.content.*;
+          import android.provider.MediaStore;
+          import androidx.media3.common.MediaItem;
+          import androidx.media3.transformer.*;
+          import java.io.*;
+
+          public class MainActivity extends Activity {
+              LinearLayout main;
+              VideoView video;
+              TextView status,range;
+              Uri source;
+              Transformer transformer;
+              int start=0,end=0;
+              boolean busy=false,muted=false;
+              Button muteButton;
+              final int gold=Color.parseColor("#FFCC55");
+
+              int dp(int n){
+                  return (int)(n*getResources()
+                      .getDisplayMetrics().density);
+              }
+
+              TextView text(String s,int size,int color){
+                  TextView t=new TextView(this);
+                  t.setText(s);
+                  t.setTextColor(color);
+                  t.setTextSize(size);
+                  t.setGravity(Gravity.CENTER);
+                  t.setPadding(10,16,10,16);
+                  main.addView(t);
+                  return t;
+              }
+
+              Button button(String s,boolean primary){
+                  Button b=new Button(this);
+                  b.setText(s);
+                  b.setTextSize(16);
+                  b.setAllCaps(false);
+                  b.setTextColor(primary?Color.BLACK:gold);
+                  GradientDrawable bg=new GradientDrawable();
+                  bg.setColor(primary?gold:
+                      Color.parseColor("#202129"));
+                  bg.setCornerRadius(dp(15));
+                  bg.setStroke(2,gold);
+                  b.setBackground(bg);
+                  LinearLayout.LayoutParams p=
+                      new LinearLayout.LayoutParams(-1,dp(54));
+                  p.setMargins(0,dp(5),0,dp(5));
+                  main.addView(b,p);
+                  return b;
+              }
+
+              @Override
+              public void onCreate(Bundle state){
+                  super.onCreate(state);
+                  getWindow().setStatusBarColor(Color.BLACK);
+                  getWindow().setNavigationBarColor(Color.BLACK);
+
+                  ScrollView scroll=new ScrollView(this);
+                  scroll.setBackgroundColor(
+                      Color.parseColor("#090A0E"));
+
+                  main=new LinearLayout(this);
+                  main.setOrientation(LinearLayout.VERTICAL);
+                  main.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+                  main.setPadding(dp(16),dp(20),dp(16),dp(30));
+                  scroll.addView(main);
+                  setContentView(scroll);
+
+                  text("👑 محمد تاتش",29,gold)
+                      .setTypeface(Typeface.DEFAULT_BOLD);
+                  text("M O H A M E D   T O U C H",13,gold);
+
+                  button("＋ مشروع جديد",true)
+                  .setOnClickListener(v->{
+                      if(busy)return;
+                      Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                      i.addCategory(Intent.CATEGORY_OPENABLE);
+                      i.setType("video/*");
+                      startActivityForResult(i,101);
+                  });
+
+                  video=new VideoView(this);
+                  main.addView(video,
+                      new LinearLayout.LayoutParams(-1,dp(240)));
+
+                  MediaController controls=new MediaController(this);
+                  controls.setAnchorView(video);
+                  video.setMediaController(controls);
+
+                  video.setOnPreparedListener(mp->{
+                      start=0;
+                      end=mp.getDuration();
+                      updateRange();
+                      video.seekTo(1);
+                      status.setText("الفيديو جاهز للمونتاج");
+                  });
+
+                  video.setOnErrorListener((mp,a,b)->{
+                      source=null;
+                      status.setText("تعذر تشغيل هذا الفيديو");
+                      return true;
+                  });
+
+                  button("▶ تشغيل / إيقاف",false)
+                  .setOnClickListener(v->{
+                      if(source==null||busy)return;
+                      if(video.isPlaying()){
+                          video.pause();
+                      }else{
+                          if(video.getCurrentPosition()<start||
+                              video.getCurrentPosition()>=end)
+                              video.seekTo(start);
+                          video.start();
+                      }
+                  });
+
+                  text("✂ أدوات القص",20,gold);
+
+                  range=text("00:00 - 00:00",16,Color.WHITE);
+
+                  button("تحديد بداية المقطع",false)
+                  .setOnClickListener(v->{
+                      if(source==null||busy)return;
+                      video.pause();
+                      int position=video.getCurrentPosition();
+                      if(position<end){
+                          start=position;
+                          updateRange();
+                      }
+                  });
+
+                  button("تحديد نهاية المقطع",false)
+                  .setOnClickListener(v->{
+                      if(source==null||busy)return;
+                      video.pause();
+                      int position=video.getCurrentPosition();
+                      if(position>start){
+                          end=position;
+                          updateRange();
+                      }
+                  });
+
+                  button("↻ إلغاء القص",false)
+                  .setOnClickListener(v->{
+                      if(source==null||busy)return;
+                      start=0;
+                      end=video.getDuration();
+                      video.seekTo(0);
+                      updateRange();
+                  });
+
+                  muteButton=button("🔊 الصوت: مفعّل",false);
+                  muteButton.setOnClickListener(v->{
+                      if(busy)return;
+                      muted=!muted;
+                      muteButton.setText(muted?
+                          "🔇 التصدير بدون صوت":
+                          "🔊 الصوت: مفعّل");
+                  });
+
+                  button("📥 تصدير الفيديو",true)
+                  .setOnClickListener(v->exportVideo());
+
+                  status=text("اختر فيديو لبدء المونتاج",15,gold);
+                  text("MOHAMED TOUCH  •  1.0",12,Color.GRAY);
+
+                  handler.post(checkPlayback);
+              }
+
+              Handler handler=new Handler(Looper.getMainLooper());
+
+              Runnable checkPlayback=new Runnable(){
+                  public void run(){
+                      if(video!=null&&video.isPlaying()&&
+                          end>0&&video.getCurrentPosition()>=end){
+                          video.pause();
+                          video.seekTo(start);
+                      }
+                      handler.postDelayed(this,150);
+                  }
+              };
+
+              String time(int ms){
+                  return String.format(java.util.Locale.US,
+                      "%02d:%02d",ms/60000,(ms/1000)%60);
+              }
+
+              void updateRange(){
+                  range.setText("البداية: "+time(start)+
+                      "   |   النهاية: "+time(end));
+              }
+
+              @Override
+              protected void onActivityResult(
+                  int request,int result,Intent data){
+                  super.onActivityResult(request,result,data);
+                  if(request==101&&result==RESULT_OK&&
+                      data!=null&&data.getData()!=null){
+                      source=data.getData();
+                      start=0;
+                      end=0;
+                      video.setVideoURI(source);
+                      status.setText("جارٍ فتح الفيديو...");
+                  }
+              }
+
+              void exportVideo(){
+                  if(busy)return;
+                  if(source==null||end<=start){
+                      status.setText("اختر فيديو ومقطعًا صالحًا أولًا");
+                      return;
+                  }
+
+                  video.pause();
+                  busy=true;
+                  status.setText("جارٍ التصدير... اترك التطبيق مفتوحًا");
+
+                  File output=new File(getCacheDir(),
+                      "mt_"+System.currentTimeMillis()+".mp4");
+
+                  try{
+                      MediaItem media=new MediaItem.Builder()
+                          .setUri(source)
+                          .setClippingConfiguration(
+                              new MediaItem.ClippingConfiguration.Builder()
+                              .setStartPositionMs(start)
+                              .setEndPositionMs(end)
+                              .build())
+                          .build();
+
+                      EditedMediaItem edited=
+                          new EditedMediaItem.Builder(media)
+                          .setRemoveAudio(muted)
+                          .build();
+
+                      transformer=new Transformer.Builder(this)
+                          .addListener(new Transformer.Listener(){
+
+                              @Override
+                              public void onCompleted(
+                                  Composition composition,
+                                  ExportResult result){
+                                  new Thread(()->saveVideo(output)).start();
+                              }
+
+                              @Override
+                              public void onError(
+                                  Composition composition,
+                                  ExportResult result,
+                                  ExportException error){
+                                  busy=false;
+                                  output.delete();
+                                  status.setText("تعذر التصدير. جرّب فيديو آخر");
+                              }
+                          }).build();
+
+                      transformer.start(edited,output.getAbsolutePath());
+
+                  }catch(Exception e){
+                      busy=false;
+                      output.delete();
+                      status.setText("حدث خطأ أثناء التصدير");
+                  }
+              }
+
+              void saveVideo(File file){
+                  Uri uri=null;
+                  try{
+                      ContentValues values=new ContentValues();
+                      values.put(MediaStore.Video.Media.DISPLAY_NAME,
+                          "MohamedTouch_"+System.currentTimeMillis()+".mp4");
+                      values.put(MediaStore.Video.Media.MIME_TYPE,
+                          "video/mp4");
+                      values.put(MediaStore.Video.Media.RELATIVE_PATH,
+                          "Movies/MohamedTouch");
+                      values.put(MediaStore.Video.Media.IS_PENDING,1);
+
+                      uri=getContentResolver().insert(
+                          MediaStore.Video.Media.EXTERNAL_CONTENT_URI,values);
+
+                      if(uri==null)throw new IOException();
+
+                      try(InputStream input=new FileInputStream(file);
+                          OutputStream out=getContentResolver()
+                              .openOutputStream(uri)){
+                          if(out==null)throw new IOException();
+                          byte[] buffer=new byte[65536];
+                          int count;
+                          while((count=input.read(buffer))!=-1){
+                              out.write(buffer,0,count);
+                          }
+                      }
+
+                      values.clear();
+                      values.put(MediaStore.Video.Media.IS_PENDING,0);
+                      getContentResolver().update(uri,values,null,null);
+
+                      runOnUiThread(()->{
+                          busy=false;
+                          status.setText("✅ تم حفظ الفيديو في المعرض");
+                      });
+
+                  }catch(Exception e){
+                      if(uri!=null){
+                          try{
+                              getContentResolver().delete(uri,null,null);
+                          }catch(Exception ignored){}
+                      }
+                      runOnUiThread(()->{
+                          busy=false;
+                          status.setText("تعذر حفظ الفيديو");
+                      });
+                  }finally{
+                      file.delete();
+                  }
+              }
+
+              @Override
+              protected void onDestroy(){
+                  handler.removeCallbacksAndMessages(null);
+                  if(transformer!=null)transformer.cancel();
+                  if(video!=null)video.stopPlayback();
+                  super.onDestroy();
+              }
+          }
+          EOF
+
+      - name: Build APK
+        run: |
+          gradle assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk Mohamed-Touch.apk
+
+      - name: Upload Mohamed Touch APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mohamed-Touch
+          path: Mohamed-Touch.apk
